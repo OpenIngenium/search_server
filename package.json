@@ -1,39 +1,15 @@
 {
   "name": "search_server",
   "version": "1.0.0",
-  "description": "A Node.js microservice providing search functionality using Elasticsearch with advanced query building capabilities, JWT authentication, and RESTful API",
-  "main": "src/app.js",
+  "description": "",
+  "main": "index.js",
   "scripts": {
     "start": "node src/app.js",
-    "dev": "nodemon src/app.js",
-    "test": "echo \"Error: no test specified\" && exit 1"
+    "dev": "nodemon src/app.js"
   },
-  "keywords": [
-    "elasticsearch",
-    "search",
-    "microservice",
-    "nodejs",
-    "express",
-    "jwt",
-    "rest-api",
-    "query-builder",
-    "search-engine",
-    "docker"
-  ],
-  "author": "open-ingenium@jpl.nasa.gov",
-  "license": "Apache-2.0",
-  "repository": {
-    "type": "git",
-    "url": "git+https://github.com/OpenIngenium/search_server.git"
-  },
-  "homepage": "https://github.com/OpenIngenium/search_server#readme",
-  "bugs": {
-    "url": "https://github.com/OpenIngenium/search_server/issues"
-  },
-  "engines": {
-    "node": ">=14.0.0",
-    "npm": ">=6.0.0"
-  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
   "dependencies": {
     "@elastic/elasticsearch": "^8.6.0",
     "body-parser": "^1.20.2",
@@ -51,4 +27,3 @@
     "nodemon": "^2.0.22"
   }
 }
-
