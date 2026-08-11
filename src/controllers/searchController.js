@@ -170,5 +170,8 @@ async function searchQuery(req, res) {
 };
 
 module.exports = {
-  searchQuery
+  searchQuery,
+  buildElasticsearchQuery,
+  getOperator,
+  getComparisonOperator,
 }

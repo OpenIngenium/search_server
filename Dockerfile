@@ -1,5 +1,5 @@
-# Use the official Node.js 14 image as the base image
-FROM node:14.20.0
+# Use the official Node.js 24 (Active LTS) image as the base image
+FROM node:24.18.1
 
 # Set the working directory to /app
 WORKDIR /app

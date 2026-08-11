@@ -7,7 +7,7 @@ Ingenium Search is a microservice that provides search functionality for the Ing
 
 To run the Ingenium Search microservice, you will need the following installed on your system:
 
-- Node.js (v14 or later)
+- Node.js (v24 or later)
 - Docker
 - Docker Compose
  
