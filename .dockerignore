@@ -1,0 +1,18 @@
+# Keep the host's installed tree out of the image so `npm ci` result is not overwritten
+node_modules
+
+# Version control and CI metadata
+.git
+.github
+.gitignore
+
+# Test and build artifacts
+coverage
+
+# Logs
+logs
+*.log
+
+# Local environment files
+.env
+.env.test
