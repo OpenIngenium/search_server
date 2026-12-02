@@ -16,13 +16,13 @@ Ingenium Search Server is the search backend for the Ingenium platform. It expos
 - Lets authenticated users save, list, and delete their own reusable search definitions ("query builders").
 - Bootstraps the required Elasticsearch indices and mappings on startup.
 
-It is intended to be used as a service within the Ingenium platform, sitting between a UI/API gateway and an Elasticsearch cluster. Every endpoint except `/health` and `/api-docs` requires a JWT bearer token.
+It is intended to be used as a service within the Ingenium platform, sitting between a UI/API gateway and an Elasticsearch cluster. Every endpoint except `/health` and `/api-docs` requires a JWT bearer token with the `basic` scope.
 
 ## Features
 
 - **Rule-based search API** — `POST /api/v1/search` builds an Elasticsearch query from a nested `queryBuilderParams` rule tree (see [`src/controllers/searchController.js`](src/controllers/searchController.js)) supporting `=` (wildcard match), `==` (exact match), `!=`/`!==` (negated variants), and `>`, `>=`, `<`, `<=` (range).
 - **Saved searches** — CRUD endpoints (`/api/v1/querybuilders`) to persist per-user query definitions in a dedicated `querybuilder` index.
-- **JWT authentication** — RS256-verified bearer tokens (via `express-jwt`); the decoded `username` is attached to `res.locals` and used to scope saved searches per user.
+- **JWT authentication** — RS256-verified bearer tokens (via `express-jwt`) carrying the `basic` scope; the verified `username` is attached to `res.locals` and used to scope saved searches per user (only the owner can delete one; anyone can open one by id, for shared links).
 - **Automatic Elasticsearch bootstrap** — on startup the service waits for the cluster to become available, creates any missing indices (`syncdata`, `querybuilder`, `element`, `procedure_element`), applies a shared field mapping, and configures index-level settings.
 - **Runtime-validated OpenAPI contract** — requests and responses are validated against [`src/api/openapi.yaml`](src/api/openapi.yaml) via `express-openapi-validator`, and the same spec powers an interactive Swagger UI at `/api-docs`.
 - **Structured logging** — via `winston`.
@@ -109,7 +109,7 @@ curl -X POST http://localhost:3025/api/v1/search \
       }'
 ```
 
-`index` is either `"all"` (searches `procedure_element` and `element`) or an explicit index name. The response is `{ "results": [...], "total": <number> }`.
+`index` is required and must be `"all"` (searches `procedure_element` and `element`), `"procedure_element"` or `"element"`. `limit` is at most 100. Anything else gets `400`. The response is `{ "results": [...], "total": <number> }`.
 
 ### Saved query builders
 
@@ -123,7 +123,7 @@ curl -X POST http://localhost:3025/api/v1/querybuilders \
 # List saved queries for the current user
 curl http://localhost:3025/api/v1/querybuilders -H "Authorization: Bearer <jwt>"
 
-# Fetch or delete a saved query by id
+# Fetch a saved query by id (any user, for shared links), or delete it (owner only; others get 404)
 curl http://localhost:3025/api/v1/querybuilders/<id> -H "Authorization: Bearer <jwt>"
 curl -X DELETE http://localhost:3025/api/v1/querybuilders/<id> -H "Authorization: Bearer <jwt>"
 ```
