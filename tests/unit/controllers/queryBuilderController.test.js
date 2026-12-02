@@ -211,6 +211,52 @@ describe('queryBuilderController', () => {
       expect(res.status).toHaveBeenCalledWith(404);
     });
 
+    test('lets an admin delete a document that has no owner', async () => {
+      const { req, res } = asUser('root');
+      req.auth = { scopes: [{ scope: 'admin' }, { scope: 'basic' }] };
+      mockClient.search.mockResolvedValue(savedBy(undefined));
+      mockClient.delete.mockResolvedValue({});
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).toHaveBeenCalledWith({ index: 'querybuilder', id: 'del-id' });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test('returns 404 for a non-admin deleting a document that has no owner', async () => {
+      const { req, res } = asUser('bob');
+      req.auth = { scopes: [{ scope: 'basic' }] };
+      mockClient.search.mockResolvedValue(savedBy(undefined));
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
+    test("lets an admin delete another user's document", async () => {
+      const { req, res } = asUser('root');
+      req.auth = { scopes: [{ scope: 'admin' }] };
+      mockClient.search.mockResolvedValue(savedBy('alice'));
+      mockClient.delete.mockResolvedValue({});
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).toHaveBeenCalledWith({ index: 'querybuilder', id: 'del-id' });
+      expect(res.status).toHaveBeenCalledWith(200);
+    });
+
+    test('returns 404 for an admin when the document does not exist', async () => {
+      const { req, res } = asUser('root');
+      req.auth = { scopes: [{ scope: 'admin' }] };
+      mockClient.search.mockResolvedValue({ hits: { hits: [] } });
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
     test('returns 500 on delete error', async () => {
       const { req, res } = asUser('alice');
       mockClient.search.mockResolvedValue(savedBy('alice'));
