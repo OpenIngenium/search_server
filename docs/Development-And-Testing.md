@@ -42,6 +42,7 @@ Tests live under [`tests/unit/`](../tests/unit) and **mirror the `src/` layout f
 ```text
 tests/unit/
 ├── app.test.js                       # src/app.js
+├── app.security.test.js              # real app on a local port: tokens, scope, index/limit validation, saved-query ownership
 ├── config/
 │   ├── app-config.test.js            # src/config/app-config.js
 │   ├── elasticsearch-config.test.js  # src/config/elasticsearch-config.js
@@ -53,7 +54,8 @@ tests/unit/
 │   └── searchController.examples.test.js   # migrated from a legacy Python integration suite (see below)
 ├── middlewares/
 │   ├── jwtAuth.test.js
-│   └── addUsernameToResponse.test.js
+│   ├── addUsernameToResponse.test.js
+│   └── requireScope.test.js
 ├── routes/
 │   └── routes.test.js                # asserts each router's registered path/verb table
 ├── utils/
