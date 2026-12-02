@@ -33,4 +33,10 @@ describe('requireScope middleware', () => {
   test('returns 403 when there is no verified token', () => {
     expect(run(undefined).res.status).toHaveBeenCalledWith(403);
   });
+
+  test('hasScope reports whether the token holds a scope', () => {
+    const auth = { scopes: [{ scope: 'admin' }, 'basic'] };
+    expect([requireScope.hasScope(auth, 'admin'), requireScope.hasScope(auth, 'basic'), requireScope.hasScope(auth, 'author'), requireScope.hasScope(undefined, 'admin')])
+      .toEqual([true, true, false, false]);
+  });
 });
