@@ -4,7 +4,7 @@
 
 The authoritative machine-readable contract is [`src/api/openapi.yaml`](../src/api/openapi.yaml), served interactively at `/api-docs` while the service is running. This page explains each endpoint in implementation terms and calls out where the spec and the code disagree.
 
-All routes are mounted under `/api/v1` (`config.API_VERSION` in [`src/config/app-config.js`](../src/config/app-config.js)). Every route **except** `GET /health` and `/api-docs/*` requires `Authorization: Bearer <jwt>` (RS256, verified against `PUBLIC_PEM`) — see `src/middlewares/jwtAuth.js` and [Security & Error Handling](Security-And-Error-Handling.md#authentication).
+All routes are mounted under `/api/v1` (`config.API_VERSION` in [`src/config/app-config.js`](../src/config/app-config.js)). Every route **except** `GET /health` and `/api-docs/*` requires `Authorization: Bearer <jwt>` (RS256, verified against `PUBLIC_PEM`) **and the `basic` scope** in the token (otherwise `403`) — see `src/middlewares/jwtAuth.js`, `src/middlewares/requireScope.js` and [Security & Error Handling](Security-And-Error-Handling.md#authentication).
 
 ## Endpoints
 
@@ -20,24 +20,28 @@ All routes are mounted under `/api/v1` (`config.API_VERSION` in [`src/config/app
 
 ### `POST /api/v1/search`
 
-- **Auth:** bearer token required.
+- **Auth:** bearer token with the `basic` scope.
 - **Controller:** `searchController.searchQuery`.
-- **Request body** (implementation reads all four fields; only `queryBuilderParams` is declared `required` in the OpenAPI `SearchInput` schema):
+- **Request body** (OpenAPI `SearchInput`; `queryBuilderParams` and `index` are required; anything else gets `400` from the validator):
 
   | Field | Type | Meaning |
   | --- | --- | --- |
   | `queryBuilderParams` | object (rule tree) | See [Query Builder Rule Tree](#query-builder-rule-tree) below. |
-  | `index` | string | `"all"` (expands to `["procedure_element", "element"]`) or an explicit Elasticsearch index name. |
-  | `limit` | number | Passed directly as `size` to `client.search`. |
-  | `offset` | number | Passed directly as `from` to `client.search`. |
+  | `index` | `all` \| `procedure_element` \| `element` | `"all"` expands to `["procedure_element", "element"]`. No other index can be searched. |
+  | `limit` | integer, 1–100 | Passed as `size` to `client.search`. |
+  | `offset` | integer, ≥ 0 | Passed as `from` to `client.search`. |
+
+  Extra fields are allowed and ignored (report_server sends `format`).
 
 - **Response `200`:**
   ```json
   { "results": [ { "id": "<doc _id>", "...": "...fields from _source" } ], "total": 0 }
   ```
   `results` comes from mapping `body.hits.hits` to `{ id: hit._id, ...hit._source }`; `total` is `body.hits.total.value`.
+- **Response `400`** for a missing or unknown `index`, `limit` outside 1–100, or a negative `offset`.
+- **Response `403`** without the `basic` scope.
 - **Response `500`** on any Elasticsearch/client error: `{ "message": "Error searching data in search: <error>" }`.
-- **Spec gap (observed):** the OpenAPI `SearchInput` schema only declares `queryBuilderParams` as a property; `index`, `limit`, and `offset` are consumed by `searchQuery` but are not present in the schema at all. Because the schema does not set `additionalProperties: false`, `express-openapi-validator` does not reject these extra fields, but it also does not document or type-check them. Similarly, `SearchResults` is declared as a bare `type: object` with no properties, so the actual `{ results, total }` shape is not enforced by validation.
+- **Spec gap (observed):** `SearchResults` is declared as a bare `type: object` with no properties, so the actual `{ results, total }` shape is not enforced by validation.
 
 #### Example (from [`README.md`](../README.md) and mirrored in `tests/unit/controllers/searchController.examples.test.js`)
 
@@ -60,7 +64,7 @@ curl -X POST http://localhost:3025/api/v1/search \
 
 ### `GET /api/v1/querybuilders`
 
-- **Auth:** bearer token required.
+- **Auth:** bearer token with the `basic` scope.
 - **Controller:** `queryBuilderController.getAllQueryBuilder`.
 - **Behavior:** `client.search({ index: 'querybuilder', body: { query: { term: { username } } } })` where `username` comes from `res.locals.username` (set by `addUsernameToResponse`). Only the current user's saved searches are returned.
 - **Response `200`:** array of `{ id, username, name, description, queryBuilderParams }` (matches OpenAPI `GetQueryBuilderItem[]`).
@@ -68,7 +72,7 @@ curl -X POST http://localhost:3025/api/v1/search \
 
 ### `POST /api/v1/querybuilders`
 
-- **Auth:** bearer token required.
+- **Auth:** bearer token with the `basic` scope.
 - **Controller:** `queryBuilderController.postQueryBuilder`.
 - **Request body** (`QueryBuilderItemRequest`, all three fields required by the schema):
   ```json
@@ -80,17 +84,18 @@ curl -X POST http://localhost:3025/api/v1/search \
 
 ### `GET /api/v1/querybuilders/{id}`
 
-- **Auth:** bearer token required.
+- **Auth:** bearer token with the `basic` scope.
 - **Controller:** `queryBuilderController.getQueryBuilder`.
-- **Behavior:** `client.search({ index: 'querybuilder', body: { query: { match: { _id: id } } } })`. **Not scoped by username** — the current implementation does not check that the saved search belongs to the caller.
+- **Behavior:** `client.search({ index: 'querybuilder', body: { query: { match: { _id: id } } } })`. **Intentionally not scoped by username**: this is how the UI's *Copy URL* link (`/search?id=<id>`) shares a saved search with other users.
 - **Response `200`:** an **array** of matches (`GetQueryBuilderItem[]` per the OpenAPI schema), not a single object, even though lookup is by a single id.
 
 ### `DELETE /api/v1/querybuilders/{id}`
 
-- **Auth:** bearer token required.
+- **Auth:** bearer token with the `basic` scope; only the user who saved the query.
 - **Controller:** `queryBuilderController.deleteQueryBuilder`.
-- **Behavior:** `client.delete({ index: 'querybuilder', id })`. **Not scoped by username** either.
+- **Behavior:** loads the saved query by id (same lookup as `GET`); if it exists and its `username` is the caller's, `client.delete({ index: 'querybuilder', id })`.
 - **Response `200`:** `{ message: 'Deleted successfully', id }`.
+- **Response `404`:** `{ code: 404, message: 'Query builder not found' }` for a missing id or another user's saved query (nothing is deleted).
 
 ## Query Builder Rule Tree
 
@@ -142,6 +147,6 @@ Note: range operators only ever use `fields[0]` — a comma-separated `field` li
 Comparing [`src/api/openapi.yaml`](../src/api/openapi.yaml) against the implementation surfaced two discrepancies worth knowing before relying on the spec as strictly enforced:
 
 1. **Undefined security scheme.** Every protected path declares `security: [{ bearerAuth: [] }]`, but `components.securitySchemes` does not define a `bearerAuth` scheme anywhere in the file. `express-openapi-validator` therefore is not actually enforcing bearer-token presence/format — the real enforcement is entirely the separate `jwtAuth` Express middleware, which runs independently of OpenAPI validation. The repository does not document why the scheme was left undefined.
-2. **Incomplete `SearchInput`/`SearchResults` schemas**, described above under `POST /search`.
+2. **Incomplete `SearchResults` schema**, described above under `POST /search`.
 
 These are described here as facts about the current spec content, not as claims about intended behavior.
