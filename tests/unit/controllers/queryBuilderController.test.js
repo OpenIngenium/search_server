@@ -147,13 +147,28 @@ describe('queryBuilderController', () => {
   });
 
   describe('deleteQueryBuilder', () => {
-    test('deletes the document and returns 200', async () => {
+    function savedBy(username) {
+      return { hits: { hits: [{ _id: 'del-id', _source: { username, name: 'q' } }] } };
+    }
+
+    function asUser(username) {
       const req = mockRequest({ params: { id: 'del-id' } });
       const res = mockResponse();
+      res.locals.username = username;
+      return { req, res };
+    }
+
+    test("deletes the caller's own document and returns 200", async () => {
+      const { req, res } = asUser('alice');
+      mockClient.search.mockResolvedValue(savedBy('alice'));
       mockClient.delete.mockResolvedValue({});
 
       await deleteQueryBuilder(req, res);
 
+      expect(mockClient.search).toHaveBeenCalledWith({
+        index: 'querybuilder',
+        body: { query: { match: { _id: 'del-id' } } },
+      });
       expect(mockClient.delete).toHaveBeenCalledWith({
         index: 'querybuilder',
         id: 'del-id',
@@ -165,9 +180,40 @@ describe('queryBuilderController', () => {
       });
     });
 
+    test("returns 404 and deletes nothing for another user's document", async () => {
+      const { req, res } = asUser('bob');
+      mockClient.search.mockResolvedValue(savedBy('alice'));
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
+      expect(res.json).toHaveBeenCalledWith({ code: 404, message: 'Query builder not found' });
+    });
+
+    test('returns 404 when the document does not exist', async () => {
+      const { req, res } = asUser('alice');
+      mockClient.search.mockResolvedValue({ hits: { hits: [] } });
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
+    test('returns 404 when the caller has no username', async () => {
+      const { req, res } = asUser(undefined);
+      mockClient.search.mockResolvedValue(savedBy(undefined));
+
+      await deleteQueryBuilder(req, res);
+
+      expect(mockClient.delete).not.toHaveBeenCalled();
+      expect(res.status).toHaveBeenCalledWith(404);
+    });
+
     test('returns 500 on delete error', async () => {
-      const req = mockRequest({ params: { id: 'del-id' } });
-      const res = mockResponse();
+      const { req, res } = asUser('alice');
+      mockClient.search.mockResolvedValue(savedBy('alice'));
       mockClient.delete.mockRejectedValue(new Error('boom'));
 
       await deleteQueryBuilder(req, res);
