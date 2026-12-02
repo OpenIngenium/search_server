@@ -1,14 +1,17 @@
 const express = require('express');
 const router = express.Router();
+const requireScope = require('../middlewares/requireScope');
 const { getAllQueryBuilder, getQueryBuilder, postQueryBuilder, deleteQueryBuilder } = require('../controllers/queryBuilderController');
 
-router.get('/querybuilders', getAllQueryBuilder);
+const requireBasic = requireScope('basic');
 
-router.get('/querybuilders/:id', getQueryBuilder);
+router.get('/querybuilders', requireBasic, getAllQueryBuilder);
 
-router.post('/querybuilders', postQueryBuilder);
+router.get('/querybuilders/:id', requireBasic, getQueryBuilder);
 
-router.delete('/querybuilders/:id', deleteQueryBuilder);
+router.post('/querybuilders', requireBasic, postQueryBuilder);
+
+router.delete('/querybuilders/:id', requireBasic, deleteQueryBuilder);
 
 
 module.exports = router;
