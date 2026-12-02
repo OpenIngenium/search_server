@@ -123,7 +123,7 @@ curl -X POST http://localhost:3025/api/v1/querybuilders \
 # List saved queries for the current user
 curl http://localhost:3025/api/v1/querybuilders -H "Authorization: Bearer <jwt>"
 
-# Fetch a saved query by id (any user, for shared links), or delete it (owner only; others get 404)
+# Fetch a saved query by id (any user, for shared links), or delete it (owner or an `admin`; others get 404)
 curl http://localhost:3025/api/v1/querybuilders/<id> -H "Authorization: Bearer <jwt>"
 curl -X DELETE http://localhost:3025/api/v1/querybuilders/<id> -H "Authorization: Bearer <jwt>"
 ```
