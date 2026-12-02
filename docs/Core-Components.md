@@ -67,15 +67,17 @@ Uses `console.log` for verbose/debug-style tracing (connection attempts, raw res
 
 **Unprotected paths.** `.unless({ path: [/^\/api-docs\/?.*/, '/api/v1/health'] })` — any request whose path matches `/api-docs` (with or without a trailing sub-path) or is exactly `/api/v1/health` skips verification entirely.
 
-**Note:** `req.auth` is set by this middleware but is not read anywhere else in `src/` (confirmed by search) — user identity for controllers instead comes from `addUsernameToResponse` below. See [Security & Error Handling](Security-And-Error-Handling.md#two-independent-jwt-checks).
+**Note:** `req.auth` is read by `addUsernameToResponse` and `requireScope` below. See [Security & Error Handling](Security-And-Error-Handling.md#jwt-verification).
 
 ## `src/middlewares/addUsernameToResponse.js` — Username Propagation
 
-**Purpose.** Independently extracts the bearer token from the `Authorization` header, verifies it a second time with `jsonwebtoken.verify(token, config.public_pem)`, and — on success — sets `res.locals.username = decoded.username`.
+**Purpose.** Copies the verified `req.auth.username` (set by `jwtAuth`) to `res.locals.username`. It does not decode or verify the token itself; when `req.auth` is unset (unauthenticated paths) it leaves `res.locals.username` undefined. It never rejects a request.
 
-**Failure behavior:** if there is no `Authorization` header, decoding is skipped entirely (no error). If verification throws, the error is logged via `logger.error` and the request **still proceeds** (`next()` is always called; this middleware never rejects a request on its own). This is why the doc calls out that authentication rejection is actually `jwtAuth`'s responsibility — this middleware only best-effort populates a username for downstream use.
+**Consumers:** `res.locals.username` is read in `queryBuilderController.js` (`getAllQueryBuilder`, `postQueryBuilder`, `deleteQueryBuilder`) to scope saved searches per user. `searchController.js` does **not** read `res.locals.username` — the `/search` endpoint is not scoped by user.
 
-**Consumers:** `res.locals.username` is read in `queryBuilderController.js` (`getAllQueryBuilder`, `postQueryBuilder`) to scope saved searches per user. `searchController.js` does **not** read `res.locals.username` — the `/search` endpoint is not scoped by user.
+## `src/middlewares/requireScope.js` — Scope Check
+
+**Purpose.** `requireScope(scope)` returns a middleware that passes only when `req.auth.scopes` contains `scope` (entries may be `{ scope, venue_group_id }` objects or plain strings). Otherwise it responds `403 { code: 403, message: 'user does not have the permission' }`. Every route except `/health` uses `requireScope('basic')`.
 
 ## `src/controllers/healthController.js`
 
@@ -97,34 +99,34 @@ Uses `console.log` for verbose/debug-style tracing (connection attempts, raw res
 
 **`getComparisonOperator(operator)`** maps a range operator to the Elasticsearch range keyword: `>`→`gt`, `>=`→`gte`, `<`→`lt`, `<=`→`lte`, anything else→`''`.
 
-**`searchQuery(req, res)`** — reads `{ queryBuilderParams, limit, offset, index }` from `req.body`. If `index === 'all'`, expands to `['procedure_element', 'element']`; otherwise uses `index` as-is (a single index name or, in principle, whatever the caller passes). Calls `client.search({ index, body: { query }, from: offset, size: limit })`, then maps `body.hits.hits` to `{ id: hit._id, ...hit._source }` and responds `200 { results, total: body.hits.total.value }`. On any thrown error, logs via `logger.error` and responds `500 { message }` — **errors are always caught here and never propagated via `next(err)`.**
+**`searchQuery(req, res)`** — reads `{ queryBuilderParams, limit, offset, index }` from `req.body`. If `index === 'all'`, expands to `['procedure_element', 'element']`; otherwise uses `index` as-is. The OpenAPI validator has already restricted `index` to `all`, `procedure_element` or `element`, and `limit` to 1–100. Calls `client.search({ index, body: { query }, from: offset, size: limit })`, then maps `body.hits.hits` to `{ id: hit._id, ...hit._source }` and responds `200 { results, total: body.hits.total.value }`. On any thrown error, logs via `logger.error` and responds `500 { message }` — **errors are always caught here and never propagated via `next(err)`.**
 
 ## `src/controllers/queryBuilderController.js`
 
 **Purpose.** CRUD operations against the `querybuilder` index, scoped to the current user via `res.locals.username` where applicable.
 
 - **`getAllQueryBuilder(req, res)`** — `client.search({ index: 'querybuilder', body: { query: { term: { username } } } })` using `res.locals.username`. Maps hits to `{ id, ...source }` and responds `200 [...]`.
-- **`getQueryBuilder(req, res)`** — `client.search({ index: 'querybuilder', body: { query: { match: { _id: id } } } })` using `req.params.id`. **Not** scoped by username — any authenticated caller who knows/guesses an id can fetch it. Note the response is still an **array** (mirrors `GetQueryBuilderItem[]` in the OpenAPI schema for this endpoint), even though it is looked up by a single id.
+- **`getQueryBuilder(req, res)`** — `client.search({ index: 'querybuilder', body: { query: { match: { _id: id } } } })` using `req.params.id`. **Intentionally not** scoped by username — this is how the UI's *Copy URL* link shares a saved search. Note the response is still an **array** (mirrors `GetQueryBuilderItem[]` in the OpenAPI schema for this endpoint), even though it is looked up by a single id.
 - **`postQueryBuilder(req, res)`** — reads `{ name, description, queryBuilderParams }` from `req.body` and `username` from `res.locals`, then `client.index({ index: 'querybuilder', body: { username, name, description, queryBuilderParams } })`. Responds `201 { id: body._id, name, description, queryBuilderParams }`.
-- **`deleteQueryBuilder(req, res)`** — `client.delete({ index: 'querybuilder', id: req.params.id })`, **not** scoped by username either. Responds `200 { message: 'Deleted successfully', id }`.
+- **`deleteQueryBuilder(req, res)`** — first loads the saved query by `req.params.id`; if it is missing, or its `username` is not `res.locals.username`, responds `404 { code: 404, message: 'Query builder not found' }` without deleting. Otherwise `client.delete({ index: 'querybuilder', id })` and responds `200 { message: 'Deleted successfully', id }`.
 
 All four functions follow the same try/catch pattern as `searchController.searchQuery`: log via `logger.error` and respond `500 { message }` on failure, never calling `next(err)`.
 
 ## `src/routes/*.js`
 
-Thin `express.Router()` wrappers with no logic beyond wiring HTTP verb + path to a controller function:
+Thin `express.Router()` wrappers with no logic beyond wiring HTTP verb + path to a controller function (behind `requireScope('basic')` where noted):
 
 | File | Routes |
 | --- | --- |
-| `healthRoutes.js` | `GET /health` → `healthController.checkHealth` |
-| `searchRoutes.js` | `POST /search` → `searchController.searchQuery` |
-| `queryBuilderRoutes.js` | `GET /querybuilders`, `GET /querybuilders/:id`, `POST /querybuilders`, `DELETE /querybuilders/:id` → corresponding `queryBuilderController` functions |
+| `healthRoutes.js` | `GET /health` → `healthController.checkHealth` (public) |
+| `searchRoutes.js` | `POST /search` → `requireScope('basic')` → `searchController.searchQuery` |
+| `queryBuilderRoutes.js` | `GET /querybuilders`, `GET /querybuilders/:id`, `POST /querybuilders`, `DELETE /querybuilders/:id` → `requireScope('basic')` → corresponding `queryBuilderController` functions |
 
 All are mounted under `/api/v1` by `loadRoutes()` in `app.js` (see above), giving the full paths documented in [API Reference](Api-Reference.md).
 
 ## `src/utils/logger.js`
 
-A single `winston.createLogger` instance at `level: 'info'`, with a custom `printf` format (`[timestamp] LEVEL: message`) and one `Console` transport that additionally applies `colorize()` + `simple()`. Imported by every module that logs (`elasticsearch-config.js`, `addUsernameToResponse.js`, `searchController.js`, `queryBuilderController.js`, `app.js`). There is no file transport, no log rotation, and no configurable log level — all hard-coded.
+A single `winston.createLogger` instance at `level: 'info'`, with a custom `printf` format (`[timestamp] LEVEL: message`) and one `Console` transport that additionally applies `colorize()` + `simple()`. Imported by every module that logs (`elasticsearch-config.js`, `searchController.js`, `queryBuilderController.js`, `app.js`). There is no file transport, no log rotation, and no configurable log level — all hard-coded.
 
 ## `src/api/openapi.yaml`
 
