@@ -76,9 +76,27 @@ async function postQueryBuilder(req, res) {
     }
 }
 
+// Only the user who saved a query may delete it. Anyone else gets 404, so the
+// reply does not reveal whether the id exists.
 async function deleteQueryBuilder(req, res) {
     const { id } = req.params;
+    const username = res.locals.username;
     try {
+        const found = await client.search({
+            index: 'querybuilder',
+            body: {
+                query: {
+                    match: {
+                        _id : id,
+                    },
+                },
+            },
+        });
+        const hit = found.hits.hits[0];
+        if (!hit || !username || hit._source.username !== username) {
+            logger.info(`deleteQueryBuilder refused for ${username}: ${id} not found or not owned`);
+            return res.status(404).json({ code: 404, message: 'Query builder not found' });
+        }
         await client.delete({
             index: 'querybuilder',
             id,
