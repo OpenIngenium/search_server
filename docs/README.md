@@ -36,8 +36,8 @@ flowchart LR
 
 - Bootstraps and manages four Elasticsearch indices (`syncdata`, `querybuilder`, `element`, `procedure_element`) on startup — see `initElasticsearch` in [`src/config/elasticsearch-config.js`](../src/config/elasticsearch-config.js).
 - Translates a JSON "query builder" rule tree into an Elasticsearch Query DSL and executes it — see `buildElasticsearchQuery` in [`src/controllers/searchController.js`](../src/controllers/searchController.js).
-- Lets an authenticated user persist, list, fetch, and delete their own saved rule trees in the `querybuilder` index — see [`src/controllers/queryBuilderController.js`](../src/controllers/queryBuilderController.js).
-- Enforces RS256 JWT bearer authentication on every route except `/health` and `/api-docs` — see [`src/middlewares/jwtAuth.js`](../src/middlewares/jwtAuth.js).
+- Lets an authenticated user persist, list, and delete their own saved rule trees in the `querybuilder` index, and open any saved rule tree by id (shared links) — see [`src/controllers/queryBuilderController.js`](../src/controllers/queryBuilderController.js).
+- Enforces RS256 JWT bearer authentication and the `basic` scope on every route except `/health` and `/api-docs` — see [`src/middlewares/jwtAuth.js`](../src/middlewares/jwtAuth.js) and [`src/middlewares/requireScope.js`](../src/middlewares/requireScope.js).
 - Validates every request/response against an OpenAPI 3.0 contract at runtime — see [`src/api/openapi.yaml`](../src/api/openapi.yaml).
 
 ## Terminology
@@ -46,7 +46,8 @@ To stay consistent across these pages, the same names used in the codebase are u
 
 - **Entry point** — [`src/app.js`](../src/app.js), which builds the Express `app`, wires middleware, mounts routes, and exposes `startService()`.
 - **`jwtAuth`** — the `express-jwt` middleware in [`src/middlewares/jwtAuth.js`](../src/middlewares/jwtAuth.js) that verifies bearer tokens.
-- **`addUsernameToResponse`** — the middleware in [`src/middlewares/addUsernameToResponse.js`](../src/middlewares/addUsernameToResponse.js) that independently decodes the same token to populate `res.locals.username`.
+- **`addUsernameToResponse`** — the middleware in [`src/middlewares/addUsernameToResponse.js`](../src/middlewares/addUsernameToResponse.js) that copies the verified `req.auth.username` to `res.locals.username`.
+- **`requireScope`** — the middleware in [`src/middlewares/requireScope.js`](../src/middlewares/requireScope.js) that requires a scope (`basic`) on each route.
 - **Controllers** — `healthController`, `searchController`, `queryBuilderController` in [`src/controllers/`](../src/controllers/).
 - **Managed indices** — the four Elasticsearch indices listed in `config.elastic_search_indices` ([`src/config/app-config.js`](../src/config/app-config.js)): `syncdata`, `querybuilder`, `element`, `procedure_element`.
 - **Query builder rule tree** — the nested `{ condition, rules }` object described in [API Reference](Api-Reference.md#query-builder-rule-tree).
