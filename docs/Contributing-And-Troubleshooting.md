@@ -69,10 +69,17 @@ These messages come from the `catch` blocks around `indices.create`, `indices.pu
 
 ### `res.locals.username` is `undefined` inside a controller (saved searches appear scoped to no one / return empty lists)
 
-`addUsernameToResponse` only sets `res.locals.username` if the `Authorization` header is present **and** `jsonwebtoken.verify(token, config.public_pem)` succeeds; on any failure it logs via `logger.error` and continues without setting it (see [Security & Error Handling → Two Independent JWT Checks](Security-And-Error-Handling.md#two-independent-jwt-checks)).
+`addUsernameToResponse` copies `req.auth.username` from the token `jwtAuth` already verified (see [Security & Error Handling → JWT Verification](Security-And-Error-Handling.md#jwt-verification)).
 
-- **Check:** the same `PUBLIC_PEM`/token requirements as above — this middleware performs its own independent verification, separate from `jwtAuth`.
-- **Check:** application logs for the `Error decoding JWT token:' <message>` line emitted by this middleware's `catch` block.
+- **Check:** the token actually carries a `username` claim.
+
+### `403 user does not have the permission`
+
+Every route except `/health` requires the `basic` scope (`requireScope('basic')`). **Check:** the token's `scopes` claim includes `basic` (as `{ "scope": "basic" }` or `"basic"`).
+
+### `400` from `POST /api/v1/search`
+
+**Check:** `index` is present and is `all`, `procedure_element` or `element`; `limit` is between 1 and 100; `offset` is 0 or more.
 
 ### Coverage check fails in CI (`npm run test:coverage`)
 

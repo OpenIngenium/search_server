@@ -31,12 +31,12 @@ Client request
 → jwtAuth                      (express-jwt; verifies RS256 signature against PUBLIC_PEM;
                                  skipped for /api-docs/* and /api/v1/health;
                                  sets req.auth on success, calls next(err) on failure)
-→ addUsernameToResponse        (re-parses Authorization header, jwt.verify() again,
-                                 sets res.locals.username on success; logs + continues on failure)
+→ addUsernameToResponse        (copies req.auth.username to res.locals.username; no second verify)
 → OpenApiValidator.middleware  (validates request against openapi.yaml; calls next(err) on failure)
 → [error handler is registered here but only reachable by next(err) from the four steps above]
 → /api-docs  → swagger-ui-express
-→ /api/v1/*  → router (loadRoutes) → controller → Elasticsearch client → JSON response
+→ /api/v1/*  → router (loadRoutes) → requireScope('basic') (403 if missing; not on /health)
+               → controller → Elasticsearch client → JSON response
 ```
 
 See [Security & Error Handling](Security-And-Error-Handling.md) for exactly which failures the error handler can and cannot catch, and why.
@@ -47,7 +47,9 @@ End-to-end path for `POST /api/v1/search`, in the implementation's own terms:
 
 ```text
 Input:  { queryBuilderParams, index, limit, offset }  (req.body)
-→ Validation:      OpenApiValidator (only queryBuilderParams is schema-required)
+→ Validation:      OpenApiValidator: queryBuilderParams and index required;
+                     index ∈ {all, procedure_element, element}; limit 1–100; offset ≥ 0 (else 400)
+→ Scope:           requireScope('basic') (else 403)
 → Index resolution: index === 'all' ? ['procedure_element', 'element'] : index
 → Translation:      buildElasticsearchQuery(queryBuilderParams)
                        - condition AND → bool.must / OR → bool.should
@@ -89,18 +91,20 @@ List:    GET /api/v1/querybuilders
 
 Get:     GET /api/v1/querybuilders/:id
          → client.search({index:'querybuilder', body:{query:{match:{_id:id}}}})
-         → 200 [{id, ...source}, ...]   (NOT scoped by username)
+         → 200 [{id, ...source}, ...]   (not scoped by username: shared links)
 
 Delete:  DELETE /api/v1/querybuilders/:id
-         → client.delete({index:'querybuilder', id})
-         → 200 {message:'Deleted successfully', id}   (NOT scoped by username)
+         → client.search({index:'querybuilder', body:{query:{match:{_id:id}}}})
+         → 404 {code:404, message:'Query builder not found'}   (missing, or not the caller's)
+         → else client.delete({index:'querybuilder', id})
+         → 200 {message:'Deleted successfully', id}
 ```
 
-See [API Reference](Api-Reference.md#get-apiv1querybuildersid) for the authorization gap noted on the get-by-id and delete endpoints.
+All four require the `basic` scope. See [API Reference](Api-Reference.md#get-apiv1querybuildersid) for why get-by-id is open to other users.
 
 ## 5. Authentication Flow
 
-Two independent JWT checks occur on every protected request, in this order:
+The token is verified once by `jwtAuth`; later steps reuse `req.auth`:
 
 ```mermaid
 sequenceDiagram
@@ -108,6 +112,7 @@ sequenceDiagram
     participant J as jwtAuth (express-jwt)
     participant U as addUsernameToResponse
     participant O as OpenApiValidator
+    participant S as requireScope
     participant Ctl as Controller
 
     C->>J: Request with Authorization header (bearer token)
@@ -118,20 +123,17 @@ sequenceDiagram
         alt token missing/invalid
             J-->>C: next(err) → caught by app.js error handler → 401-ish status from err.status
         else token valid
-            J->>J: sets req.auth = decoded payload (unused elsewhere in src/)
+            J->>J: sets req.auth = decoded payload
             J->>U: next()
         end
     end
-    U->>U: jwt.verify(token, config.public_pem) again
-    alt verify throws
-        U->>U: logger.error(...), res.locals.username stays undefined
-    else verify succeeds
-        U->>U: res.locals.username = decoded.username
-    end
-    U->>O: next() (always called, regardless of verify outcome)
+    U->>U: res.locals.username = req.auth.username (if req.auth is set)
+    U->>O: next()
     O->>O: validate request body/params against openapi.yaml
-    O->>Ctl: next()
-    Ctl->>Ctl: reads res.locals.username where applicable (queryBuilder list/save only)
+    O->>S: next()
+    S->>S: requireScope('basic'): 403 unless req.auth.scopes has basic (not on /health)
+    S->>Ctl: next()
+    Ctl->>Ctl: reads res.locals.username where applicable (queryBuilder list/save/delete)
 ```
 
-Full explanation of why two separate checks exist and their exact failure semantics: [Security & Error Handling → Two Independent JWT Checks](Security-And-Error-Handling.md#two-independent-jwt-checks).
+Details: [Security & Error Handling → JWT Verification](Security-And-Error-Handling.md#jwt-verification).

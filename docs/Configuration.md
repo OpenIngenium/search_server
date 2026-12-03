@@ -9,7 +9,7 @@ The service is configured **entirely through environment variables**, read once 
 | Variable | Default (if unset/invalid) | Consumed by | Notes |
 | --- | --- | --- | --- |
 | `PORT` | `3025` | `app.js` (`app.listen`) | `parseInt`'d; falls back to default if `NaN`. |
-| `PUBLIC_PEM` | `''` (empty string) | `jwtAuth.js`, `addUsernameToResponse.js` | RSA public key, PEM format, used to verify RS256 JWTs. With the default empty string, `express-jwt` construction still succeeds but no valid token can ever verify — every protected route effectively becomes unusable until this is set. |
+| `PUBLIC_PEM` | `''` (empty string) | `jwtAuth.js` | RSA public key, PEM format, used to verify RS256 JWTs. With the default empty string, `express-jwt` construction still succeeds but no valid token can ever verify — every protected route effectively becomes unusable until this is set. |
 | `ELASTIC_SEARCH_HOST` | `http://127.0.0.1:19200` | `elasticsearch-config.js` (`Client` constructor) | Elasticsearch endpoint. |
 | `INDEX_MAPPING_TOTAL_FIELDS_LIMIT` | `20000` | `elasticsearch-config.js` (`putSettings`) | Applied as `index.mapping.total_fields.limit` on **all** indices (`_all`), not only the four managed ones. `parseInt`'d; falls back if `NaN`. |
 | `INDEX_MAX_RESULT_WINDOW` | `20000000` | `elasticsearch-config.js` (`putSettings`) | Applied as `index.max_result_window`, also on `_all`. `parseInt`'d; falls back if `NaN`. |

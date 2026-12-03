@@ -8,14 +8,15 @@ This page documents security-relevant mechanisms **as implemented**. It does not
 
 The service verifies bearer JWTs; it does **not** issue them. `config.public_pem` ([`src/config/app-config.js`](../src/config/app-config.js)) holds only a public key, sourced from the `PUBLIC_PEM` environment variable. Whatever system signs tokens with the matching private key is outside this repository and not documented here (**unknown / not documented**).
 
-### Two Independent JWT Checks
+### JWT Verification
 
-Every protected request passes through **two separate** JWT verification steps, in this order:
+The token is verified **once**, then its claims are reused:
 
-1. **`src/middlewares/jwtAuth.js`** — an `express-jwt` instance: `expressjwt({ secret: config.public_pem, algorithms: ['RS256'], requestProperty: 'auth' }).unless({ path: [/^\/api-docs\/?.*/, '/api/v1/health'] })`. This is the middleware that actually **rejects** a request: on missing/invalid tokens it calls `next(err)` with an error carrying a `status` (per `express-jwt` convention), which is caught by the `app.js` error-handling middleware described below. On success, the decoded payload is attached to `req.auth` — which is **not read anywhere else in `src/`** (confirmed by repository-wide search).
-2. **`src/middlewares/addUsernameToResponse.js`** — manually re-extracts the token from the `Authorization` header and calls `jsonwebtoken.verify(token, config.public_pem)` a second time, independently of step 1. If the header is absent, it silently skips (`next()`). If verification throws, it logs the error via `logger.error` and **still calls `next()`** — this middleware never blocks a request on its own. On success, it sets `res.locals.username = decoded.username`, which is what the controllers actually use for user identity.
+1. **`src/middlewares/jwtAuth.js`** — an `express-jwt` instance: `expressjwt({ secret: config.public_pem, algorithms: ['RS256'], requestProperty: 'auth' }).unless({ path: [/^\/api-docs\/?.*/, '/api/v1/health'] })`. This is the middleware that **rejects** a request: on missing/invalid tokens it calls `next(err)` with an error carrying a `status` (per `express-jwt` convention), which is caught by the `app.js` error-handling middleware described below. On success, the decoded payload is attached to `req.auth`.
+2. **`src/middlewares/addUsernameToResponse.js`** — copies `req.auth.username` to `res.locals.username`, which is what the controllers use for user identity. It does not decode or verify the token again. On the unauthenticated paths (`req.auth` unset) it leaves `res.locals.username` undefined.
+3. **`src/middlewares/requireScope.js`** — see [Authorization](#authorization).
 
-**Consequence:** since step 1 already rejects invalid/missing tokens on protected paths, by the time step 2 runs on those paths the token has already been validated once. Step 2's own failure handling (log-and-continue) is therefore only reachable in practice for paths in `jwtAuth`'s `unless()` list (`/health`, `/api-docs/*`) where a caller happens to send a malformed `Authorization` header anyway, or in any inconsistency between the two verification configurations. The repository does not document why username extraction was implemented as a second independent verification step rather than reading the payload `jwtAuth` already attached to `req.auth`.
+There is no token revocation (`jti` blacklist) check yet.
 
 ### Unauthenticated Paths
 
@@ -23,9 +24,11 @@ Hard-coded in `jwtAuth.js`: `/^\/api-docs\/?.*/` (Swagger UI and its assets) and
 
 ## Authorization
 
+- **Scope:** every route except `/health` requires the **`basic`** scope. `requireScope('basic')` (`src/middlewares/requireScope.js`) is attached to each route in `src/routes/searchRoutes.js` and `src/routes/queryBuilderRoutes.js`; it reads `req.auth.scopes` (`{ scope }` objects or plain strings) and responds `403 { code: 403, message: 'user does not have the permission' }` when `basic` is missing.
 - **`GET /api/v1/querybuilders`** and **`POST /api/v1/querybuilders`** are scoped to the caller's `res.locals.username` (see `queryBuilderController.getAllQueryBuilder`/`postQueryBuilder`).
-- **`GET /api/v1/querybuilders/:id`** and **`DELETE /api/v1/querybuilders/:id`** are **not** scoped by username — any authenticated caller who supplies a valid id can read or delete any saved query builder, regardless of who created it. This is an implementation fact observed directly in `queryBuilderController.js`, not a documented design decision.
-- **`POST /api/v1/search`** has no per-user scoping or field-level access control at all — any authenticated caller can query the full contents of `element` and `procedure_element` (or any index named explicitly).
+- **`GET /api/v1/querybuilders/:id`** is **intentionally not** scoped by username: the UI's *Copy URL* button shares a saved search as `/search?id=<id>`, and whoever opens the link loads it. Ids are random Elasticsearch ids, and saved searches can no longer be listed through `/search` (see below).
+- **`DELETE /api/v1/querybuilders/:id`** deletes the caller's own saved search, or any saved search if the caller has the `admin` scope (this also covers old saved searches stored without a `username`). For a missing id, or another user's saved search when the caller is not an admin, it responds `404 { code: 404, message: 'Query builder not found' }` and deletes nothing, so the reply does not reveal whether the id exists.
+- **`POST /api/v1/search`** can only search the `element` and `procedure_element` indices: `index` is required and must be `all`, `procedure_element` or `element` (OpenAPI enum), and `limit` is at most 100. Any other value gets `400` from the validator. There is no per-user or per-venue-group filtering of results.
 
 ## Input Validation
 
@@ -34,7 +37,7 @@ Hard-coded in `jwtAuth.js`: `/^\/api-docs\/?.*/` (Swagger UI and its assets) and
 Two gaps in the OpenAPI spec limit how much this validation actually enforces — see [API Reference → OpenAPI Spec Gaps](Api-Reference.md#openapi-spec-gaps-observed):
 
 1. `components.securitySchemes` never defines the `bearerAuth` scheme referenced by every protected path's `security:` block, so OpenAPI-level security enforcement is effectively inert; all real enforcement is the separate `jwtAuth` Express middleware.
-2. `SearchInput`/`SearchResults` schemas are looser than the actual request/response shapes (`index`, `limit`, `offset` are undeclared; `SearchResults` has no properties at all).
+2. `SearchResults` has no properties at all, so the response shape is not enforced. (`SearchInput` declares `queryBuilderParams`, `index`, `limit` and `offset`; extra fields such as report_server's `format` are still accepted.)
 
 ## Secrets
 

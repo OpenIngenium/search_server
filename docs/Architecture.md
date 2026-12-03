@@ -32,7 +32,8 @@
 │   │   └── queryBuilderController.js # CRUD handlers for /querybuilders
 │   ├── middlewares/
 │   │   ├── jwtAuth.js              # express-jwt RS256 verification
-│   │   └── addUsernameToResponse.js# Re-decodes JWT to populate res.locals.username
+│   │   ├── addUsernameToResponse.js# Copies req.auth.username to res.locals.username
+│   │   └── requireScope.js         # requireScope('basic') per route (403 if missing)
 │   ├── routes/
 │   │   ├── healthRoutes.js
 │   │   ├── searchRoutes.js
@@ -87,7 +88,7 @@ flowchart TD
     C2 --> CFG2
     C3 --> CFG2
     M3 --> CFG1
-    M4 --> CFG1
+    R2 & R3 --> RS[requireScope basic]
     CFG2 --> CFG3
     CFG2 -->|client| ES[(Elasticsearch)]
 ```
@@ -96,7 +97,7 @@ Dependency notes (all observed in code, not inferred):
 
 - `searchController.js` and `queryBuilderController.js` both import `{ client }` from `config/elasticsearch-config.js` — they never construct their own Elasticsearch client.
 - `elasticsearch-config.js` imports `mapping-config.js` and applies its `mappings` object identically to **all four** managed indices, including `syncdata` and `querybuilder`. The code comments this directly: *"The same mapping is used for all indices including 'syncdata', 'querybuilder'. Probably it does not hurt."* (line-level comment in [`src/config/elasticsearch-config.js`](../src/config/elasticsearch-config.js)).
-- `jwtAuth.js` and `addUsernameToResponse.js` both read `config.public_pem` from `app-config.js` independently, and both call a JWT verification routine — see [Security & Error Handling](Security-And-Error-Handling.md#two-independent-jwt-checks) for why there are two separate checks.
+- Only `jwtAuth.js` reads `config.public_pem` and verifies the token. `addUsernameToResponse.js` and `requireScope.js` (used by the route files) read the verified claims from `req.auth` — see [Security & Error Handling](Security-And-Error-Handling.md#jwt-verification).
 - `app.js` never imports the individual route modules directly. Instead, `loadRoutes()` reads every `.js` file under `src/routes/` at startup and mounts it under `/api/${config.API_VERSION}`. Adding a new router file is sufficient to expose it — see [Contributing & Troubleshooting](Contributing-And-Troubleshooting.md#adding-a-new-route).
 
 ## Request Lifecycle (Control Flow)

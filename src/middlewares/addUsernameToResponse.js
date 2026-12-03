@@ -1,21 +1,9 @@
-const jwt = require('jsonwebtoken');
-const config = require('../config/app-config');
-const logger = require('../utils/logger');
-
+// Expose the caller's username to the controllers. The token was already
+// verified (RS256) by jwtAuth, which stores its claims in req.auth.
 function addUsernameToResponse(req, res, next) {
-  const authHeader = req.header('Authorization');
-
-  if (authHeader) {
-    const token = authHeader.split(' ')[1]; 
-
-    try {
-      const decoded = jwt.verify(token, config.public_pem);
-      res.locals.username = decoded.username;
-    } catch (err) {
-      logger.error(`Error decoding JWT token:' ${err.message}`);
-    }
+  if (req.auth) {
+    res.locals.username = req.auth.username;
   }
-
   next();
 }
 
